@@ -1,0 +1,51 @@
+name: retrieval-suite-copilot
+
+# Ports on the host
+#   14000  Retrieval Suite   https (the suite's own certificate)
+#
+# Inside the stack the suite reaches the database as postgres:5432 (not published)
+
+services:
+  suite:
+    build:
+      context: ./suite
+      args:
+        SUITE_ZIP: ${SUITE_ZIP:-rheininsights-retrieval-suite-*.zip}
+        SUITE_JAR: ${SUITE_JAR:-*.jar}
+    image: rheininsights/retrieval-suite:local
+    container_name: retrieval-suite
+    ports:
+      - "14000:443"
+    environment:
+      JAVA_TOOL_OPTIONS: ${SUITE_JAVA_OPTS:--Xmx1g}
+    volumes:
+      - ./suite/config:/config
+      - suite-store:/store
+      - suite-logs:/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Database for the suite's own data in long-running setups (alternative to the embedded H2).
+  # Enter host "postgres", port 5432 and the credentials from .env in the suite's first-run setup.
+  postgres:
+    image: postgres:17-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-retrieval_suite}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  suite-store:
+  suite-logs:
+  postgres-data:

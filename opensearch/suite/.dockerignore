@@ -1,0 +1,2 @@
+# Only the release zip(s) and certs/ are needed for the build
+config/

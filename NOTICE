@@ -1,0 +1,13 @@
+RheinInsights Retrieval Suite - Docker examples
+Copyright 2026 RheinInsights GmbH
+https://www.rheininsights.com
+
+The files in this repository are licensed under the Apache License, Version 2.0
+(see LICENSE).
+
+The RheinInsights Retrieval Suite itself is proprietary software, is not part of this
+repository, and requires a license from RheinInsights GmbH.
+
+The third-party software and models used by these examples are not included in this
+repository. They are downloaded by Docker and at runtime and remain under their own
+licenses; see "Third-party components" in the README of each example.

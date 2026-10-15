@@ -1,0 +1,6 @@
+.env
+suite/*.zip
+suite/certs/*
+!suite/certs/.gitkeep
+suite/config/*
+!suite/config/.gitkeep

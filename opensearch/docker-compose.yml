@@ -1,0 +1,207 @@
+name: retrieval-suite-example
+
+# Ports on the host
+#   443    Open WebUI        https (TLS by the webui-tls container)
+#   14000  Retrieval Suite   https (the suite's own certificate)
+#   14006  OpenSearch REST   https (demo certificate, basic auth)
+#   14015  Reranker          http, POST /rerank
+#   14020  Embedding         http, OpenAI-compatible POST /v1/embeddings
+#   14025  LLM               http, OpenAI-compatible POST /v1/chat/completions
+#
+# Inside the stack the services reach each other as
+#   https://opensearch:9200   http://reranker:6000   http://embedding:8080   http://llm:8080
+#   https://suite:443         http://open-webui:8080    postgres:5432 (not published)
+
+services:
+  suite:
+    build:
+      context: ./suite
+      args:
+        SUITE_ZIP: ${SUITE_ZIP:-rheininsights-retrieval-suite-*.zip}
+        SUITE_JAR: ${SUITE_JAR:-*.jar}
+    image: rheininsights/retrieval-suite:local
+    container_name: retrieval-suite
+    ports:
+      - "14000:443"
+    environment:
+      JAVA_TOOL_OPTIONS: ${SUITE_JAVA_OPTS:--Xmx1g}
+    volumes:
+      - ./suite/config:/config
+      - suite-store:/store
+      - suite-logs:/logs
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Database for the suite's own data in long-running setups (alternative to the embedded H2).
+  # Enter host "postgres", port 5432 and the credentials from .env in the suite's first-run setup.
+  postgres:
+    image: postgres:17-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-retrieval_suite}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  opensearch:
+    image: opensearchproject/opensearch:${OPENSEARCH_VERSION:-2.19.3}
+    container_name: opensearch
+    ports:
+      - "14006:9200"
+    environment:
+      discovery.type: single-node
+      cluster.name: retrieval-suite
+      node.name: opensearch
+      bootstrap.memory_lock: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms${OPENSEARCH_HEAP:-2g} -Xmx${OPENSEARCH_HEAP:-2g}
+      # Native (off-heap) memory for the k-NN vector graphs (faiss / nmslib engines).
+      # Fixed size, so it stays inside mem_limit; above it, graphs are evicted and searches slow down.
+      knn.memory.circuit_breaker.limit: ${OPENSEARCH_KNN_MEMORY:-2gb}
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${OPENSEARCH_ADMIN_PASSWORD:?Set OPENSEARCH_ADMIN_PASSWORD in .env}
+      DISABLE_SECURITY_PLUGIN: ${OPENSEARCH_DISABLE_SECURITY:-false}
+      DISABLE_INSTALL_DEMO_CONFIG: ${OPENSEARCH_DISABLE_SECURITY:-false}
+      # Saves the RAM of the separate performance analyzer JVM
+      DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    # Heap + k-NN graphs + file system cache for the index
+    mem_limit: ${OPENSEARCH_MEM_LIMIT:-5g}
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsk -u "admin:$$OPENSEARCH_INITIAL_ADMIN_PASSWORD" https://localhost:9200/_cluster/health
+          || curl -fs http://localhost:9200/_cluster/health
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    environment:
+      WEBUI_URL: ${WEBUI_URL:-https://localhost}
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?Set WEBUI_SECRET_KEY in .env}
+      ENABLE_OLLAMA_API: "false"
+    volumes:
+      - open-webui-data:/app/backend/data
+    restart: unless-stopped
+
+  # HTTPS in front of Open WebUI. Uses webui-tls/certs/tls.crt + tls.key; creates a
+  # self-signed pair for WEBUI_TLS_HOSTNAME on first start if they are missing.
+  webui-tls:
+    image: nginx:1.28-alpine
+    container_name: webui-tls
+    ports:
+      - "443:443"
+    environment:
+      TLS_HOSTNAME: ${WEBUI_TLS_HOSTNAME:-localhost}
+    volumes:
+      - ./webui-tls/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./webui-tls/self-signed-cert.sh:/self-signed-cert.sh:ro
+      - ./webui-tls/certs:/etc/nginx/certs
+    command: ["sh", "-c", "sh /self-signed-cert.sh && exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+    depends_on:
+      - open-webui
+    restart: unless-stopped
+
+  reranker:
+    build:
+      context: ./reranker
+    image: rheininsights/reranker:local
+    container_name: reranker
+    ports:
+      - "14015:6000"
+    environment:
+      PYTHONUNBUFFERED: "1"
+      HF_HOME: /hf-cache
+      RERANKER_MODEL: ${RERANKER_MODEL:-cross-encoder/mmarco-mMiniLMv2-L12-H384-v1}
+      RERANKER_MAX_LENGTH: ${RERANKER_MAX_LENGTH:-512}
+      RERANKER_THREADS: ${RERANKER_THREADS:-0}
+    volumes:
+      - hf-cache:/hf-cache
+    command: >
+      gunicorn
+      -w ${RERANKER_WORKERS:-1}
+      -k uvicorn.workers.UvicornWorker
+      reranker:app
+      --bind 0.0.0.0:6000
+      --timeout 120
+    restart: unless-stopped
+
+  embedding:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: embedding
+    ports:
+      - "14020:8080"
+    environment:
+      # Model is downloaded from Hugging Face on first start and kept in the volume
+      LLAMA_CACHE: /models
+    volumes:
+      - embedding-models:/models
+    command: >
+      -hf ${EMBEDDING_MODEL:-nomic-ai/nomic-embed-text-v2-moe-GGUF:Q4_K_M}
+      --embeddings
+      --pooling ${EMBEDDING_POOLING:-mean}
+      --ctx-size ${EMBEDDING_CTX:-512}
+      --batch-size ${EMBEDDING_CTX:-512}
+      --ubatch-size ${EMBEDDING_CTX:-512}
+      --parallel 1
+      --threads ${EMBEDDING_THREADS:-4}
+      --host 0.0.0.0
+      --port 8080
+    restart: unless-stopped
+
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: llm
+    ports:
+      - "14025:8080"
+    environment:
+      # Model is downloaded from Hugging Face on first start and kept in the volume
+      LLAMA_CACHE: /models
+    volumes:
+      - llm-models:/models
+    # --no-mmproj: text only, skips the image/audio encoder
+    # --reasoning-budget 0: no "thinking" before answering (much faster on CPU); -1 = unlimited
+    command: >
+      -hf ${LLM_MODEL:-ggml-org/gemma-4-E2B-it-GGUF:Q4_0}
+      --no-mmproj
+      --jinja
+      --reasoning-budget ${LLM_REASONING_BUDGET:-0}
+      --ctx-size ${LLM_CTX:-24576}
+      --parallel ${LLM_PARALLEL:-1}
+      --threads ${LLM_THREADS:-4}
+      --host 0.0.0.0
+      --port 8080
+    restart: unless-stopped
+
+volumes:
+  suite-store:
+  suite-logs:
+  opensearch-data:
+  postgres-data:
+  open-webui-data:
+  hf-cache:
+  embedding-models:
+  llm-models:
