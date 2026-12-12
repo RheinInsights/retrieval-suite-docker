@@ -7,19 +7,19 @@ name: retrieval-suite-copilot
 
 services:
   suite:
+    # Built with the Dockerfile that ships in the release zip (additional/docker/Dockerfile);
+    # unpack the zip into ./suite first, see README
     build:
-      context: ./suite
-      args:
-        SUITE_ZIP: ${SUITE_ZIP:-rheininsights-retrieval-suite-*.zip}
-        SUITE_JAR: ${SUITE_JAR:-*.jar}
+      context: ./suite/rheininsights-retrieval-suite
+      dockerfile: additional/docker/Dockerfile
     image: rheininsights/retrieval-suite:local
     container_name: retrieval-suite
     ports:
-      - "14000:443"
+      - "14000:8443"
     environment:
       JAVA_TOOL_OPTIONS: ${SUITE_JAVA_OPTS:--Xmx1g}
     volumes:
-      - ./suite/config:/config
+      - suite-config:/config
       - suite-store:/store
       - suite-logs:/logs
     depends_on:
@@ -46,6 +46,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  suite-config:
   suite-store:
   suite-logs:
   postgres-data:

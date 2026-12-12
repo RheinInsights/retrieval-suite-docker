@@ -57,26 +57,23 @@ Run all commands in the `opensearch/` folder of this repository.
      suite's first-run setup (see [Database](#database))
    - `WEBUI_URL` and `WEBUI_TLS_HOSTNAME`: the host name or IP under which users open
      Open WebUI, if it is not `localhost`
-2. Put the Retrieval Suite release zip `rheininsights-retrieval-suite-<version>.zip` into
-   `suite/` as it is, without renaming. If there are several versions, the build uses the
-   newest one (a final release counts as newer than its release candidates) and names it in
-   the build output. If the zip contains more than one jar, set `SUITE_JAR` to the
-   application jar's file name.
+2. Unpack the Retrieval Suite release zip `rheininsights-retrieval-suite-<version>.zip` into
+   `suite/`, so that the folder `suite/rheininsights-retrieval-suite/` is created:
+   ```
+   unzip rheininsights-retrieval-suite-<version>.zip -d suite/
+   ```
+   `unzip` may warn that the zip uses backslashes as path separators; this is expected. The
+   suite image is built with the Dockerfile from the zip, `additional/docker/Dockerfile`.
 
    If you do not have the zip yet, see
    [Before you start](#before-you-start-request-the-software-and-a-trial-license).
-3. The image takes the suite's certificates from the `certs` folder inside the release zip,
-   including its HTTPS certificate `RIHTTPSCertrificate.crt` / `RIHTTPSCertrificate.key`; the
-   build stops if these are missing. Put additional files, such as the license file
-   `RIPublicKey.jks`, into `suite/certs/`. Files there are added to `/certs` in the image and
-   replace files of the same name from the zip, for example your own HTTPS certificate.
-4. Start everything:
+3. Start everything:
    ```
    docker compose up -d --build
    ```
    The first start takes a while: images are built and pulled, and the models are downloaded.
    Follow the progress with `docker compose logs -f`.
-5. Open the suite at https://localhost:14000 and carry out the first-run configuration as
+4. Open the suite at https://localhost:14000 and carry out the first-run configuration as
    described in the [documentation](https://www.rheininsights.com/documentation/9896062.php).
    For the addresses of the other services, see
    [Connecting the suite to the services](#connecting-the-suite-to-the-services).
@@ -95,12 +92,13 @@ Then open:
 
 ## Updating the suite
 
-Put the new `rheininsights-retrieval-suite-<version>.zip` into `suite/` and rebuild the suite:
+Replace the unpacked folder with the new release and rebuild the suite:
 ```
+rm -rf suite/rheininsights-retrieval-suite
+unzip rheininsights-retrieval-suite-<version>.zip -d suite/
 docker compose up -d --build suite
 ```
-The newest zip is used; older zips can stay or be deleted. Configuration and data are kept in
-`suite/config` and the Docker volumes.
+Configuration and data are kept in the Docker volumes.
 
 ## Connecting the suite to the services
 
@@ -115,7 +113,7 @@ suite's configuration:
 | Embedding | `http://embedding:8080/v1/embeddings` |
 | LLM | `http://llm:8080/v1` (OpenAI-compatible, no API key needed) |
 
-In the other direction, Open WebUI reaches the suite as `https://suite:443`.
+In the other direction, Open WebUI reaches the suite as `https://suite:8443`.
 
 OpenSearch uses its demo certificate, which is self-signed. Either let the suite trust it, or set
 `OPENSEARCH_DISABLE_SECURITY=true` to run OpenSearch without TLS and authentication
@@ -231,7 +229,7 @@ by a factor of 2 to 32 at a small cost in recall.
 
 The files in this repository are licensed under the [Apache License 2.0](../LICENSE), see also
 [NOTICE](../NOTICE). This covers only the configuration and code in this example (Compose file,
-Dockerfiles, nginx configuration and the reranker service).
+nginx configuration and the reranker service).
 
 The RheinInsights Retrieval Suite is proprietary software. It is not part of this repository
 and requires a license from [RheinInsights GmbH](https://www.rheininsights.com).

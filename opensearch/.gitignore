@@ -1,9 +1,6 @@
 .env
 suite/*.zip
-suite/certs/*
-!suite/certs/.gitkeep
-suite/config/*
-!suite/config/.gitkeep
+suite/rheininsights-retrieval-suite/
 webui-tls/certs/*
 !webui-tls/certs/.gitkeep
 __pycache__/
